@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.9", "3.11", "3.13"]
+        python-version: ["3.10", "3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +40,8 @@ jobs:
       - name: Run pytest
         run: pytest
       - name: Run quickstart examples
+        env:
+          PYTHONUTF8: "1"
         run: |
           python examples/quickstart_en.py
           python examples/quickstart_zh.py

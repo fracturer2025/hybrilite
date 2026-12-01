@@ -1,11 +1,14 @@
 """HybriLite 快速上手（中文版）— 15 行代码实现本地 AI Agent 混合记忆检索。"""
 
+import sys
 import tempfile
 from pathlib import Path
 import hybrilite
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     db_path = Path(tempfile.gettempdir()) / "hybrilite_demo_zh.hdb"
     if db_path.exists():
         db_path.unlink()
