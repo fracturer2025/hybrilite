@@ -60,7 +60,16 @@ class HybridDB:
         half_life_days: float = 0.0,
         now: float = 0.0,
         top_k: int = 10,
+        nprobe: int = 0,
     ) -> List[SearchHit]: ...
+    def build_index(
+        self,
+        *,
+        nlist: int = 0,
+        nprobe: int = 0,
+        max_iters: int = 12,
+    ) -> None: ...
+    def drop_index(self) -> None: ...
     def compact(self) -> None: ...
     def stats(self) -> Dict[str, Any]: ...
 

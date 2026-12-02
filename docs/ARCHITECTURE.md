@@ -16,6 +16,8 @@
 
 ```text
 +-------------------------------------------------------------------+
+|  CLI & Zero-Dependency MCP Server (cli.py + mcp_server.py)        |
++-------------------------------------------------------------------+
 |  Python API (python/hybrilite/__init__.py + __init__.pyi)         |
 +-------------------------------------------------------------------+
 |  Thin CPython Stable ABI Binding (python/_core.c, GIL-free search)|
@@ -25,9 +27,11 @@
 | hl_tokenizer.c    | hl_vector.c       | hl_filter.c               |
 | EN + Code + CJK   | f32 / int8 SIMD   | Pre-filter predicates     |
 +-------------------+-------------------+---------------------------+
-| hl_bm25.c         | hl_storage.c      | hl_engine.c               |
-| Inverted Index    | .hdb WAL + CRC32  | RRF / Weighted + Decay    |
+| hl_bm25.c         | hl_ivf.c          | hl_storage.c              |
+| Inverted Index    | K-means++ IVF ANN | .hdb WAL + CRC32          |
 +-------------------+-------------------+---------------------------+
+|                     hl_engine.c (RRF / Weighted + Recency Decay)  |
++-------------------------------------------------------------------+
 ```
 
 ---
@@ -72,9 +76,12 @@ Immediately following the 32-byte header is a stream of variable-length frames:
    - Lowercases ASCII words and splits `snake_case`, `camelCase`, and `PascalCase` identifiers.
    - Emits both unigrams and overlapping bigrams for CJK (Chinese/Japanese/Korean) runs.
    - Scores using Okapi BM25 (`k1 = 1.2`, `b = 0.75`).
-3. **SIMD Vector Scoring (`hl_vector.c`)**:
+3. **SIMD Vector Scoring & Optional IVF ANN (`hl_vector.c` + `hl_ivf.c`)**:
    - Vectors are L2-normalized at ingest so cosine similarity equals inner product.
    - In `int8` mode, each normalized vector is quantized symmetrically (`scale = max_abs / 127.0`), reducing storage/RAM by ~4x while computing dot products directly against the float32 query vector via AVX2/FMA or NEON.
+   - Calling `build_index(nlist, nprobe)` trains L2-normalized centroids via **K-means++ & Lloyd iterations** in pure C99, partitions slots into inverted clusters, incrementally indexes subsequent `upsert()` calls, and automatically falls back to exact scan when metadata pre-filtering shrinks the candidate set to a small subset.
 4. **Fusion & Recency Decay (`hl_engine.c`)**:
    - **RRF**: $\text{score}(d) = \frac{1 - \alpha}{k + r_{\text{bm25}}(d)} + \frac{\alpha}{k + r_{\text{vec}}(d)}$
    - **Recency Decay**: When `half_life_days > 0`, multiplies the fused score by $2^{-\Delta t_{\text{days}} / H}$.
+5. **Zero-Dependency MCP Server (`python/hybrilite/mcp_server.py`)**:
+   - Implements newline-delimited JSON-RPC 2.0 over stdio (`initialize`, `tools/list`, `tools/call`, `ping`) using only the Python standard library, exposing `memory_upsert`, `memory_search`, `memory_get`, `memory_delete`, and `memory_stats` directly to AI coding agents.

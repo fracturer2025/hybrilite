@@ -16,6 +16,8 @@
 
 ```text
 +-------------------------------------------------------------------+
+|  CLI 命令行 & 零依赖 MCP Server (cli.py + mcp_server.py)          |
++-------------------------------------------------------------------+
 |  Python 高层封装 (python/hybrilite/__init__.py + __init__.pyi)     |
 +-------------------------------------------------------------------+
 |  轻量 CPython Stable ABI 绑定 (python/_core.c，检索阶段释放 GIL)    |
@@ -25,9 +27,11 @@
 | hl_tokenizer.c    | hl_vector.c       | hl_filter.c               |
 | 英文+代码+CJK分词  | f32/int8 SIMD点积 | 元数据前置过滤器           |
 +-------------------+-------------------+---------------------------+
-| hl_bm25.c         | hl_storage.c      | hl_engine.c               |
-| 倒排索引与 BM25    | .hdb WAL + CRC32  | RRF/加权融合 + 时间衰减    |
+| hl_bm25.c         | hl_ivf.c          | hl_storage.c              |
+| 倒排索引与 BM25    | K-means++ IVF ANN | .hdb WAL + CRC32          |
 +-------------------+-------------------+---------------------------+
+|                   hl_engine.c（RRF/加权融合 + 时间衰减）           |
++-------------------------------------------------------------------+
 ```
 
 ---
@@ -72,9 +76,12 @@
    - 自动拆分 `snake_case`、`camelCase` 和 `PascalCase` 代码标识符并转小写；
    - 对中文/日文/韩文（CJK）连续字符生成**单字（Unigram）+ 相邻双字（Bigram）**索引，兼顾单字召回与多字精确度；
    - 使用标准 Okapi BM25（`k1 = 1.2, b = 0.75`）计分。
-3. **SIMD 量化向量检索（`hl_vector.c`）**：
+3. **SIMD 量化向量检索与可选 IVF 近似索引（`hl_vector.c` + `hl_ivf.c`）**：
    - 写入时先对向量做 L2 归一化，使余弦相似度等价于纯内积；
-   - `int8` 模式下对归一化向量做对称标量量化（`scale = max_abs / 127.0`），磁盘与内存占用缩小约 4 倍，查询时利用 AVX2/FMA 或 NEON 直接与 float32 查询向量做内积。
+   - `int8` 模式下对归一化向量做对称标量量化（`scale = max_abs / 127.0`），磁盘与内存占用缩小约 4 倍，查询时利用 AVX2/FMA 或 NEON 直接与 float32 查询向量做内积；
+   - 调用 `build_index(nlist, nprobe)` 后，纯 C99 核心使用 **K-means++ 初始化与 Lloyd 迭代**训练聚类中心并建立倒排桶；后续新增写入会实时增量归桶；当前置元数据过滤把候选集压缩到很小时，引擎会自动退化回精确扫描，兼顾速度与召回率。
 4. **融合排序与时间衰减（`hl_engine.c`）**：
    - **RRF 融合**：$\text{score}(d) = \frac{1 - \alpha}{k + r_{\text{bm25}}(d)} + \frac{\alpha}{k + r_{\text{vec}}(d)}$
    - **时间衰减**：开启 `half_life_days > 0` 时，按指数半衰期 $2^{-\Delta t_{\text{days}} / H}$ 调整最终得分，让近期记忆自然排在前列。
+5. **零依赖 MCP Server（`python/hybrilite/mcp_server.py`）**：
+   - 仅依赖 Python 标准库实现基于 stdio 的 JSON-RPC 2.0 MCP 协议（`initialize`、`tools/list`、`tools/call`、`ping`），直接向 Claude / Cursor / Antigravity 暴露 `memory_upsert`、`memory_search`、`memory_get`、`memory_delete` 和 `memory_stats` 五大记忆工具。

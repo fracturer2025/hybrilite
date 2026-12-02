@@ -591,7 +591,7 @@ static PyObject *PyHybridDB_search(PyHybridDB *self, PyObject *args, PyObject *k
     if (ensure_open(self) < 0) return NULL;
     static char *kwlist[] = {
         "query", "vector", "where", "mode", "alpha", "rrf_k",
-        "half_life_days", "now", "top_k", NULL
+        "half_life_days", "now", "top_k", "nprobe", NULL
     };
 
     const char *query = NULL;
@@ -603,11 +603,12 @@ static PyObject *PyHybridDB_search(PyHybridDB *self, PyObject *args, PyObject *k
     double half_life_days = 0.0;
     double now_ts = 0.0;
     Py_ssize_t top_k = 10;
+    unsigned int nprobe = 0;
 
     if (!PyArg_ParseTupleAndKeywords(
-            args, kwds, "|zOOsddddn", kwlist,
+            args, kwds, "|zOOsddddnI", kwlist,
             &query, &vec_obj, &where_obj, &mode_str, &alpha, &rrf_k,
-            &half_life_days, &now_ts, &top_k)) {
+            &half_life_days, &now_ts, &top_k, &nprobe)) {
         return NULL;
     }
 
@@ -645,6 +646,7 @@ static PyObject *PyHybridDB_search(PyHybridDB *self, PyObject *args, PyObject *k
     params.half_life_days = half_life_days;
     params.now_ts = now_ts;
     params.top_k = top_k > 0 ? (size_t)top_k : 10;
+    params.nprobe = (uint32_t)nprobe;
 
     hl_search_hit_t *hits = NULL;
     size_t nhits = 0;
@@ -702,6 +704,36 @@ static PyObject *PyHybridDB_search(PyHybridDB *self, PyObject *args, PyObject *k
     return list;
 }
 
+static PyObject *PyHybridDB_build_index(PyHybridDB *self, PyObject *args, PyObject *kwds) {
+    if (ensure_open(self) < 0) return NULL;
+    static char *kwlist[] = {"nlist", "nprobe", "max_iters", NULL};
+    unsigned int nlist = 0;
+    unsigned int nprobe = 0;
+    unsigned int max_iters = 12;
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|III", kwlist,
+                                     &nlist, &nprobe, &max_iters)) {
+        return NULL;
+    }
+
+    hl_status_t st;
+    Py_BEGIN_ALLOW_THREADS
+    st = hl_build_index(self->db, (uint32_t)nlist, (uint32_t)nprobe, (uint32_t)max_iters);
+    Py_END_ALLOW_THREADS
+
+    if (st != HL_OK) {
+        set_hl_error(st);
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyHybridDB_drop_index(PyHybridDB *self, PyObject *Py_UNUSED(ignored)) {
+    if (ensure_open(self) < 0) return NULL;
+    hl_drop_index(self->db);
+    Py_RETURN_NONE;
+}
+
 static PyObject *PyHybridDB_compact(PyHybridDB *self, PyObject *Py_UNUSED(ignored)) {
     if (ensure_open(self) < 0) return NULL;
     hl_status_t st;
@@ -724,14 +756,17 @@ static PyObject *PyHybridDB_stats(PyHybridDB *self, PyObject *Py_UNUSED(ignored)
         return NULL;
     }
     return Py_BuildValue(
-        "{s:K, s:K, s:K, s:K, s:I, s:s, s:K}",
+        "{s:K, s:K, s:K, s:K, s:I, s:s, s:K, s:O, s:I, s:I}",
         "doc_count", (unsigned long long)s.doc_count,
         "total_slots", (unsigned long long)s.total_slots,
         "dead_slots", (unsigned long long)s.dead_slots,
         "unique_terms", (unsigned long long)s.unique_terms,
         "dim", s.dim,
         "quantize", s.quantize == HL_QUANT_INT8 ? "int8" : "f32",
-        "file_size_bytes", (unsigned long long)s.file_size_bytes
+        "file_size_bytes", (unsigned long long)s.file_size_bytes,
+        "ivf_built", s.ivf_built ? Py_True : Py_False,
+        "ivf_nlist", s.ivf_nlist,
+        "ivf_nprobe", s.ivf_nprobe
     );
 }
 
@@ -741,13 +776,15 @@ static Py_ssize_t PyHybridDB_len(PyHybridDB *self) {
 }
 
 static PyMethodDef PyHybridDB_methods[] = {
-    {"close",   (PyCFunction)(void (*)(void))PyHybridDB_close,   METH_NOARGS,                 "Close the database."},
-    {"upsert",  (PyCFunction)(void (*)(void))PyHybridDB_upsert,  METH_VARARGS | METH_KEYWORDS,"Insert or update a document."},
-    {"get",     (PyCFunction)(void (*)(void))PyHybridDB_get,     METH_VARARGS,                "Get a document by id."},
-    {"delete",  (PyCFunction)(void (*)(void))PyHybridDB_delete,  METH_VARARGS,                "Delete a document by id."},
-    {"search",  (PyCFunction)(void (*)(void))PyHybridDB_search,  METH_VARARGS | METH_KEYWORDS,"Run hybrid BM25 + vector search."},
-    {"compact", (PyCFunction)(void (*)(void))PyHybridDB_compact, METH_NOARGS,                 "Compact WAL file and in-memory slots."},
-    {"stats",   (PyCFunction)(void (*)(void))PyHybridDB_stats,   METH_NOARGS,                 "Return database statistics."},
+    {"close",       (PyCFunction)(void (*)(void))PyHybridDB_close,       METH_NOARGS,                 "Close the database."},
+    {"upsert",      (PyCFunction)(void (*)(void))PyHybridDB_upsert,      METH_VARARGS | METH_KEYWORDS,"Insert or update a document."},
+    {"get",         (PyCFunction)(void (*)(void))PyHybridDB_get,         METH_VARARGS,                "Get a document by id."},
+    {"delete",      (PyCFunction)(void (*)(void))PyHybridDB_delete,      METH_VARARGS,                "Delete a document by id."},
+    {"search",      (PyCFunction)(void (*)(void))PyHybridDB_search,      METH_VARARGS | METH_KEYWORDS,"Run hybrid BM25 + vector search."},
+    {"build_index", (PyCFunction)(void (*)(void))PyHybridDB_build_index, METH_VARARGS | METH_KEYWORDS,"Build IVF approximate vector index."},
+    {"drop_index",  (PyCFunction)(void (*)(void))PyHybridDB_drop_index,  METH_NOARGS,                 "Drop IVF index and use exact scan."},
+    {"compact",     (PyCFunction)(void (*)(void))PyHybridDB_compact,     METH_NOARGS,                 "Compact WAL file and in-memory slots."},
+    {"stats",       (PyCFunction)(void (*)(void))PyHybridDB_stats,       METH_NOARGS,                 "Return database statistics."},
     {NULL, NULL, 0, NULL}
 };
 

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hybrilite"
-version = "0.1.0"
-description = "The SQLite of AI Agent Memory — Zero-dependency, single-file C99 hybrid search engine (BM25 + SIMD Vector + Metadata Filter + Time Decay) for Python."
+version = "0.2.0"
+description = "The SQLite of AI Agent Memory — Zero-dependency, single-file C99 hybrid search engine (BM25 + SIMD/IVF Vector + Metadata Filter + Time Decay + Built-in MCP Server) for Python."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -38,6 +38,9 @@ classifiers = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+
+[project.scripts]
+hybrilite = "hybrilite.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/fracturer2025/hybrilite"

@@ -39,9 +39,10 @@ jobs:
           python -m pip install --no-build-isolation -e .
       - name: Run pytest
         run: pytest
-      - name: Run quickstart examples
+      - name: Run quickstart examples and CLI smoke test
         env:
           PYTHONUTF8: "1"
         run: |
           python examples/quickstart_en.py
           python examples/quickstart_zh.py
+          hybrilite --version

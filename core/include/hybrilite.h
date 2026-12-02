@@ -91,6 +91,7 @@ typedef struct {
     double half_life_days;        /* Exponential recency decay half-life in days (<= 0 disables) */
     double now_ts;                /* Reference Unix timestamp for decay (<= 0 uses current time) */
     size_t top_k;                 /* Maximum hits to return (default 10 if 0) */
+    uint32_t nprobe;              /* IVF clusters to probe (0 uses index default) */
 } hl_search_params_t;
 
 /* Single search result (returned array must be freed with hl_free_hits) */
@@ -126,6 +127,9 @@ typedef struct {
     uint32_t dim;
     hl_quant_t quantize;
     size_t file_size_bytes;
+    int ivf_built;
+    uint32_t ivf_nlist;
+    uint32_t ivf_nprobe;
 } hl_stats_t;
 
 /* Opaque database handle */
@@ -159,6 +163,10 @@ hl_status_t hl_search(
     size_t *out_count
 );
 void hl_free_hits(hl_search_hit_t *hits, size_t count);
+
+/* Approximate Vector Index (IVF) */
+hl_status_t hl_build_index(hl_db_t *db, uint32_t nlist, uint32_t nprobe, uint32_t max_iters);
+void hl_drop_index(hl_db_t *db);
 
 /* Maintenance & Introspection */
 hl_status_t hl_compact(hl_db_t *db);

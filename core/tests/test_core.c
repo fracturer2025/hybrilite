@@ -144,9 +144,60 @@ static void test_time_decay(void) {
     printf("[PASS] test_time_decay\n");
 }
 
+static void test_ivf_index_and_incremental_insert(void) {
+    hl_db_t *db = NULL;
+    assert(hl_open(":memory:", 16, HL_QUANT_INT8, &db) == HL_OK);
+
+    /* Insert 200 clustered vectors */
+    for (int i = 0; i < 200; i++) {
+        float v[16];
+        int cluster = i % 8;
+        for (int d = 0; d < 16; d++) {
+            v[d] = (d / 2 == cluster) ? 1.0f : (0.05f * (float)((i + d) % 5));
+        }
+        char id[32];
+        snprintf(id, sizeof(id), "vec_%d", i);
+        assert(hl_upsert(db, id, "clustered document", v, NULL, 0, 1700000000.0 + i) == HL_OK);
+    }
+
+    assert(hl_build_index(db, 8, 2, 10) == HL_OK);
+    hl_stats_t st;
+    assert(hl_stats(db, &st) == HL_OK);
+    assert(st.ivf_built == 1);
+    assert(st.ivf_nlist == 8);
+    assert(st.ivf_nprobe == 2);
+
+    /* Incremental insert AFTER building IVF must also be indexed */
+    float target[16] = {0};
+    target[0] = 1.0f;
+    target[1] = 1.0f;
+    assert(hl_upsert(db, "vec_exact", "exact target", target, NULL, 0, 1700009999.0) == HL_OK);
+
+    hl_search_params_t sp;
+    memset(&sp, 0, sizeof(sp));
+    sp.query_vector = target;
+    sp.top_k = 5;
+    sp.nprobe = 3;
+
+    hl_search_hit_t *hits = NULL;
+    size_t nhits = 0;
+    assert(hl_search(db, &sp, &hits, &nhits) == HL_OK);
+    assert(nhits == 5);
+    assert(strcmp(hits[0].id, "vec_exact") == 0);
+    hl_free_hits(hits, nhits);
+
+    hl_drop_index(db);
+    assert(hl_stats(db, &st) == HL_OK);
+    assert(st.ivf_built == 0);
+
+    hl_close(db);
+    printf("[PASS] test_ivf_index_and_incremental_insert\n");
+}
+
 int main(void) {
     test_basic_crud_and_persistence();
     test_time_decay();
+    test_ivf_index_and_incremental_insert();
     printf("All C99 core tests passed!\n");
     return 0;
 }

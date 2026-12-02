@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="575" viewBox="0 0 880 575" role="img" aria-label="HybriLite v0.2 Measured Benchmarks">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D1117"/>
+      <stop offset="100%" stop-color="#131922"/>
+    </linearGradient>
+    <linearGradient id="emerald" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="violet" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="573" rx="14" fill="url(#bg)" stroke="#30363D" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="42" fill="#F0F6FC" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="22" font-weight="700">HybriLite v0.2 Measured Benchmarks</text>
+  <text x="32" y="65" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">Pure C99 Zero-Dependency Single-File Engine · 10K Hybrid (384-dim) &amp; 50K IVF ANN (128-dim)</text>
+
+  <!-- KPI Cards -->
+  <g transform="translate(32, 84)">
+    <rect x="0" y="0" width="194" height="66" rx="10" fill="#161B22" stroke="#30363D"/>
+    <text x="16" y="31" fill="#34D399" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="22" font-weight="700">286.5x</text>
+    <text x="16" y="52" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="11.5">Faster Hybrid Search</text>
+
+    <rect x="208" y="0" width="194" height="66" rx="10" fill="#161B22" stroke="#30363D"/>
+    <text x="224" y="31" fill="#38BDF8" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="22" font-weight="700">3.9x</text>
+    <text x="224" y="52" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="11.5">Smaller Single File</text>
+
+    <rect x="416" y="0" width="194" height="66" rx="10" fill="#161B22" stroke="#30363D"/>
+    <text x="432" y="31" fill="#FBBF24" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="22" font-weight="700">0.36 ms</text>
+    <text x="432" y="52" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="11.5">Pre-Filtered Hybrid P50</text>
+
+    <rect x="624" y="0" width="192" height="66" rx="10" fill="#161B22" stroke="#30363D"/>
+    <text x="640" y="31" fill="#A78BFA" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="22" font-weight="700">96.0%</text>
+    <text x="640" y="52" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="11.5">50K IVF Recall@10 (7.6x)</text>
+  </g>
+
+  <!-- Section 1: Hybrid Search Latency -->
+  <g transform="translate(32, 180)">
+    <text x="0" y="0" fill="#E6EDF3" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="13.5" font-weight="600">1. Hybrid Search Latency P50 — Lower is Better (10K docs, 384-dim)</text>
+
+    <text x="0" y="30" fill="#C9D1D9" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">HybriLite (C99 + int8)</text>
+    <rect x="215" y="16" width="10.0" height="20" rx="5" fill="url(#emerald)"/>
+    <text x="235.0" y="31" fill="#34D399" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5" font-weight="700">2.69 ms (286.5x)</text>
+
+    <text x="0" y="60" fill="#C9D1D9" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">HybriLite (C99 + f32)</text>
+    <rect x="215" y="46" width="10.0" height="20" rx="5" fill="url(#cyan)"/>
+    <text x="235.0" y="61" fill="#38BDF8" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5" font-weight="600">3.08 ms</text>
+
+    <text x="0" y="90" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">SQLite FTS5 + Python Vec</text>
+    <rect x="215" y="76" width="430.0" height="20" rx="5" fill="url(#slate)"/>
+    <text x="655.0" y="91" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">770.27 ms</text>
+  </g>
+
+  <!-- Section 2: File Size -->
+  <g transform="translate(32, 310)">
+    <text x="0" y="0" fill="#E6EDF3" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="13.5" font-weight="600">2. Single-File Disk Footprint — Smaller is Better (10K docs, 384-dim)</text>
+
+    <text x="0" y="30" fill="#C9D1D9" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">HybriLite (C99 + int8)</text>
+    <rect x="215" y="16" width="110.8" height="20" rx="5" fill="url(#emerald)"/>
+    <text x="335.8" y="31" fill="#34D399" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5" font-weight="700">5.21 MB</text>
+
+    <text x="0" y="60" fill="#C9D1D9" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">HybriLite (C99 + f32)</text>
+    <rect x="215" y="46" width="343.6" height="20" rx="5" fill="url(#cyan)"/>
+    <text x="568.6" y="61" fill="#38BDF8" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5" font-weight="600">16.16 MB</text>
+
+    <text x="0" y="90" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">SQLite FTS5 + Python Vec</text>
+    <rect x="215" y="76" width="430.0" height="20" rx="5" fill="url(#slate)"/>
+    <text x="655.0" y="91" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">20.22 MB</text>
+  </g>
+
+  <!-- Section 3: 50K IVF ANN vs Exact -->
+  <g transform="translate(32, 440)">
+    <text x="0" y="0" fill="#E6EDF3" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="13.5" font-weight="600">3. 50,000-Vector Search: IVF ANN vs Exact SIMD Scan</text>
+
+    <text x="0" y="30" fill="#C9D1D9" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">HybriLite IVF (nprobe=12)</text>
+    <rect x="215" y="16" width="56.2" height="20" rx="5" fill="url(#violet)"/>
+    <text x="281.2" y="31" fill="#A78BFA" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5" font-weight="700">4.46 ms (7.6x · Recall@10 96.0%)</text>
+
+    <text x="0" y="60" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">HybriLite Exact SIMD (int8)</text>
+    <rect x="215" y="46" width="430.0" height="20" rx="5" fill="url(#slate)"/>
+    <text x="655.0" y="61" fill="#8B949E" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12.5">34.10 ms (100% exact)</text>
+  </g>
+
+  <!-- Footer -->
+  <line x1="32" y1="534" x2="848" y2="534" stroke="#21262D" stroke-width="1"/>
+  <text x="32" y="556" fill="#6E7681" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="11">Reproduce locally with `python benchmarks/bench.py --svg` · Pure C99 · MIT License</text>
+</svg>

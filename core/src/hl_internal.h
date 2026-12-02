@@ -104,6 +104,20 @@ typedef struct {
     uint64_t total_doc_len;
 } hl_bm25_index_t;
 
+typedef struct {
+    uint32_t *slots;
+    size_t count;
+    size_t capacity;
+} hl_ivf_bucket_t;
+
+typedef struct {
+    int built;
+    uint32_t nlist;
+    uint32_t default_nprobe;
+    float *centroids; /* nlist * dim, L2-normalized */
+    hl_ivf_bucket_t *buckets;
+} hl_ivf_index_t;
+
 /* Full database structure */
 struct hl_db {
     char *path; /* NULL for :memory: */
@@ -123,6 +137,7 @@ struct hl_db {
 
     hl_id_map_t id_map;
     hl_bm25_index_t bm25;
+    hl_ivf_index_t ivf;
 };
 
 /* ---------- Tokenizer (hl_tokenizer.c) ---------- */
@@ -166,6 +181,20 @@ int hl_doc_matches_filters(
     const hl_doc_slot_t *doc,
     const hl_filter_cond_t *filters,
     size_t filter_count
+);
+
+/* ---------- IVF Approximate Index (hl_ivf.c) ---------- */
+void hl_ivf_init(hl_ivf_index_t *ivf);
+void hl_ivf_free(hl_ivf_index_t *ivf);
+hl_status_t hl_ivf_build(hl_db_t *db, uint32_t nlist, uint32_t nprobe, uint32_t max_iters);
+hl_status_t hl_ivf_add_slot(hl_db_t *db, uint32_t slot);
+hl_status_t hl_ivf_score(
+    const hl_db_t *db,
+    const float *q_unit,
+    const uint8_t *pass_mask,
+    uint32_t nprobe,
+    double *vec_scores,
+    uint8_t *has_vec_score
 );
 
 /* ---------- Single-File Storage (hl_storage.c) ---------- */

@@ -7,6 +7,7 @@ CORE_SRCS = \
 	core/src/hl_vector.c \
 	core/src/hl_bm25.c \
 	core/src/hl_filter.c \
+	core/src/hl_ivf.c \
 	core/src/hl_storage.c \
 	core/src/hl_engine.c
 

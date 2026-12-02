@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Sequen
 
 from . import _core
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = ["HybridDB", "SearchHit", "open", "__version__"]
 
 QuantizeMode = Literal["f32", "int8"]
@@ -119,6 +119,7 @@ class HybridDB:
         half_life_days: float = 0.0,
         now: float = 0.0,
         top_k: int = 10,
+        nprobe: int = 0,
     ) -> List[SearchHit]:
         """Run keyword (BM25), vector, metadata-only, or hybrid search.
 
@@ -133,6 +134,7 @@ class HybridDB:
             half_life_days: Exponential recency decay half-life in days (``0`` disables decay).
             now: Reference Unix timestamp for decay calculations (``0`` uses current time).
             top_k: Maximum number of results to return.
+            nprobe: Number of IVF clusters to probe when an IVF index is built (``0`` uses default).
         """
         where_dict = dict(where) if where is not None else None
         raw_hits = self._native.search(
@@ -145,6 +147,7 @@ class HybridDB:
             half_life_days=float(half_life_days),
             now=float(now),
             top_k=int(top_k),
+            nprobe=int(nprobe),
         )
         return [
             SearchHit(
@@ -158,6 +161,26 @@ class HybridDB:
             )
             for h in raw_hits
         ]
+
+    def build_index(
+        self,
+        *,
+        nlist: int = 0,
+        nprobe: int = 0,
+        max_iters: int = 12,
+    ) -> None:
+        """Build an in-memory C99 IVF approximate nearest-neighbor index.
+
+        Args:
+            nlist: Number of K-means clusters (``0`` selects ``round(sqrt(N))`` automatically).
+            nprobe: Default clusters to probe at query time (``0`` selects ``max(4, nlist // 8)``).
+            max_iters: Number of Lloyd K-means refinement iterations.
+        """
+        self._native.build_index(nlist=int(nlist), nprobe=int(nprobe), max_iters=int(max_iters))
+
+    def drop_index(self) -> None:
+        """Drop the IVF index and revert to exact SIMD vector scan."""
+        self._native.drop_index()
 
     def compact(self) -> None:
         """Compact the WAL file and reclaim dead slots in memory and on disk."""

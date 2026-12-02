@@ -236,6 +236,10 @@ hl_status_t hl_engine_apply_upsert(
 
     db->doc_slots++;
     db->live_count++;
+    if (db->ivf.built && doc->has_vec) {
+        st = hl_ivf_add_slot(db, slot);
+        if (st != HL_OK) return st;
+    }
     if (out_slot) *out_slot = slot;
     return HL_OK;
 }
@@ -262,6 +266,7 @@ hl_status_t hl_open(const char *path, uint32_t dim, hl_quant_t quantize, hl_db_t
     db->dim = dim;
     db->quantize = quantize;
     hl_bm25_init(&db->bm25);
+    hl_ivf_init(&db->ivf);
 
     if (path && path[0] != '\0' && strcmp(path, ":memory:") != 0) {
         db->path = hl_strdup(path);
@@ -296,6 +301,7 @@ void hl_close(hl_db_t *db) {
     free(db->vecs_i8_scale);
     id_map_free(&db->id_map);
     hl_bm25_free(&db->bm25);
+    hl_ivf_free(&db->ivf);
     free(db->path);
     free(db);
 }
@@ -441,13 +447,16 @@ hl_status_t hl_search(
 
     size_t nslots = db->doc_slots;
     uint8_t *pass_mask = NULL;
+    size_t pass_count = db->live_count;
     if (params->filter_count > 0) {
         pass_mask = (uint8_t *)calloc(nslots, 1);
         if (!pass_mask) return HL_ERR_NOMEM;
+        pass_count = 0;
         for (size_t s = 0; s < nslots; s++) {
             if (db->docs[s].alive &&
                 hl_doc_matches_filters(&db->docs[s], params->filters, params->filter_count)) {
                 pass_mask[s] = 1;
+                pass_count++;
             }
         }
     }
@@ -476,15 +485,27 @@ hl_status_t hl_search(
             return HL_ERR_NOMEM;
         }
         hl_vec_normalize(params->query_vector, q_unit, db->dim);
-        for (size_t s = 0; s < nslots; s++) {
-            if (!db->docs[s].alive || !db->docs[s].has_vec) continue;
-            if (pass_mask && !pass_mask[s]) continue;
-            float sim = (db->quantize == HL_QUANT_F32)
-                ? hl_dot_f32(q_unit, db->vecs_f32 + s * (size_t)db->dim, db->dim)
-                : hl_dot_f32_i8(q_unit, db->vecs_i8 + s * (size_t)db->dim,
-                                db->vecs_i8_scale[s], db->dim);
-            vec_scores[s] = (double)sim;
-            has_vec_score[s] = 1;
+
+        /* Use IVF when built and candidate set isn't tiny after pre-filtering */
+        int use_ivf = db->ivf.built && !(pass_mask && pass_count <= top_k * 8);
+        if (use_ivf) {
+            st = hl_ivf_score(db, q_unit, pass_mask, params->nprobe, vec_scores, has_vec_score);
+            if (st != HL_OK) {
+                free(q_unit);
+                free(pass_mask); free(bm25_scores); free(vec_scores); free(has_vec_score);
+                return st;
+            }
+        } else {
+            for (size_t s = 0; s < nslots; s++) {
+                if (!db->docs[s].alive || !db->docs[s].has_vec) continue;
+                if (pass_mask && !pass_mask[s]) continue;
+                float sim = (db->quantize == HL_QUANT_F32)
+                    ? hl_dot_f32(q_unit, db->vecs_f32 + s * (size_t)db->dim, db->dim)
+                    : hl_dot_f32_i8(q_unit, db->vecs_i8 + s * (size_t)db->dim,
+                                    db->vecs_i8_scale[s], db->dim);
+                vec_scores[s] = (double)sim;
+                has_vec_score[s] = 1;
+            }
         }
         free(q_unit);
     }
@@ -665,9 +686,23 @@ void hl_free_hits(hl_search_hit_t *hits, size_t count) {
     free(hits);
 }
 
+/* ---------- IVF Approximate Index ---------- */
+hl_status_t hl_build_index(hl_db_t *db, uint32_t nlist, uint32_t nprobe, uint32_t max_iters) {
+    return hl_ivf_build(db, nlist, nprobe, max_iters);
+}
+
+void hl_drop_index(hl_db_t *db) {
+    if (!db) return;
+    hl_ivf_free(&db->ivf);
+}
+
 /* ---------- Compaction & Introspection ---------- */
 hl_status_t hl_compact(hl_db_t *db) {
     if (!db) return HL_ERR_INVALID_ARG;
+
+    int had_ivf = db->ivf.built;
+    uint32_t old_nlist = db->ivf.nlist;
+    uint32_t old_nprobe = db->ivf.default_nprobe;
 
     /* 1. Compact on-disk WAL first */
     hl_status_t st = hl_storage_compact(db);
@@ -743,6 +778,12 @@ hl_status_t hl_compact(hl_db_t *db) {
     db->vecs_i8_scale = new_scale;
     db->id_map = new_map;
     db->bm25 = new_bm25;
+
+    hl_ivf_free(&db->ivf);
+    if (had_ivf && db->dim > 0) {
+        st = hl_ivf_build(db, old_nlist, old_nprobe, 12);
+        if (st != HL_OK) return st;
+    }
     return HL_OK;
 }
 
@@ -755,6 +796,9 @@ hl_status_t hl_stats(hl_db_t *db, hl_stats_t *out_stats) {
     out_stats->dim = db->dim;
     out_stats->quantize = db->quantize;
     out_stats->file_size_bytes = hl_storage_file_size(db);
+    out_stats->ivf_built = db->ivf.built;
+    out_stats->ivf_nlist = db->ivf.nlist;
+    out_stats->ivf_nprobe = db->ivf.default_nprobe;
     return HL_OK;
 }
 
