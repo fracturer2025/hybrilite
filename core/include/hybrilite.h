@@ -59,7 +59,10 @@ typedef enum {
     HL_OP_GTE = 3,
     HL_OP_LT = 4,
     HL_OP_LTE = 5,
-    HL_OP_IN = 6
+    HL_OP_IN = 6,
+    HL_OP_PREFIX = 7,
+    HL_OP_CONTAINS = 8,
+    HL_OP_EXISTS = 9
 } hl_filter_op_t;
 
 /* Single filter condition */
@@ -154,6 +157,22 @@ hl_status_t hl_get(hl_db_t *db, const char *id, hl_doc_view_t *out_doc);
 void hl_free_doc(hl_doc_view_t *doc);
 
 hl_status_t hl_delete(hl_db_t *db, const char *id, int *out_deleted);
+
+/* Batch WAL control (defers fflush until hl_end_batch for fast bulk ingestion) */
+hl_status_t hl_begin_batch(hl_db_t *db);
+hl_status_t hl_end_batch(hl_db_t *db);
+
+/* Filtered ID Listing */
+hl_status_t hl_list_ids(
+    hl_db_t *db,
+    const hl_filter_cond_t *filters,
+    size_t filter_count,
+    size_t offset,
+    size_t limit,
+    char ***out_ids,
+    size_t *out_count
+);
+void hl_free_ids(char **ids, size_t count);
 
 /* Hybrid Search */
 hl_status_t hl_search(

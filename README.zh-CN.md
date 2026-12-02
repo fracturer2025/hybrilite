@@ -7,8 +7,9 @@
 *零依赖、单文件、纯 C99 编写的本地混合检索引擎（BM25 全文 + SIMD/IVF 向量 + 元数据前置过滤 + 时间衰减 + 内置 MCP Server），为 Python 开箱即用。*
 
 [![CI](https://github.com/fracturer2025/hybrilite/actions/workflows/ci.yml/badge.svg)](https://github.com/fracturer2025/hybrilite/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/fracturer2025/hybrilite?label=Release)](https://github.com/fracturer2025/hybrilite/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![C99](https://img.shields.io/badge/Core-Pure%20C99%20(~118KB)-00599C.svg)]()
+[![C99](https://img.shields.io/badge/Core-Pure%20C99%20(~120KB)-00599C.svg)]()
 [![Python](https://img.shields.io/badge/Python-3.9%2B%20(Stable%20ABI)-3776AB.svg)]()
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-brightgreen.svg)]()
 
@@ -68,16 +69,27 @@
 
 ### 安装
 
+**方式一：下载预编译安装包（推荐，无需 C 编译器，兼容 Python 3.9–3.13+）：**
+
+前往 [GitHub Releases](https://github.com/fracturer2025/hybrilite/releases/latest) 下载对应系统（Windows / macOS / Linux）的 `.whl` 安装包并安装：
+
 ```bash
-pip install hybrilite
+pip install hybrilite-0.3.0-cp39-abi3-*.whl
 ```
 
-或从源码本地构建：
+**方式二：从 GitHub 源码直接安装：**
 
 ```bash
-git clone https://github.com/fracturer2025/hybrilite.git
-cd hybrilite
-pip install -e .
+pip install git+https://github.com/fracturer2025/hybrilite.git
+```
+
+**方式三：纯 C / C++ 单头文件直用：**
+
+直接下载 [`single_include/hybrilite.h`](single_include/hybrilite.h)（或在 Releases 页面下载）放进项目即可：
+
+```c
+#define HYBRILITE_IMPLEMENTATION
+#include "hybrilite.h"
 ```
 
 ### 1. Python 混合记忆检索与 IVF 索引
@@ -133,14 +145,16 @@ hybrilite serve ~/.agent_memory.hdb
 }
 ```
 
-内置暴露的 5 个标准 MCP 工具：`memory_upsert`、`memory_search`、`memory_get`、`memory_delete`、`memory_stats`。
+内置暴露的 7 个标准 MCP 工具：`memory_upsert`、`memory_search`、`memory_get`、`memory_delete`、`memory_list`、`memory_compact`、`memory_stats`。
 
 ### 3. 命令行工具（CLI）
 
 ```bash
 hybrilite init memory.hdb --dim 0
 hybrilite ingest memory.hdb docs.jsonl
-hybrilite search memory.hdb "本地 混合检索" --where '{"topic":"tech"}' --top-k 5
+hybrilite search memory.hdb "本地 混合检索" --where '{"path":{"$prefix":"src/"}}' --top-k 5
+hybrilite export memory.hdb backup.jsonl --where '{"topic":"tech"}'
+hybrilite delete memory.hdb --id mem_001
 hybrilite stats memory.hdb
 hybrilite compact memory.hdb
 ```
@@ -156,25 +170,28 @@ hybrilite compact memory.hdb
 
 ### `HybridDB` 核心方法
 - `upsert(id, text="", vector=None, meta=None, timestamp=0.0)`：新增或覆盖文档（自动追加带 CRC32 校验的 WAL 日志；若已建 IVF 索引会自动实时归桶）。
-- `upsert_many(records)`：批量写入可迭代的字典集合。
+- `batch()`：批量写入上下文管理器（`with db.batch():`），延迟刷盘至块结束，大幅提升批量导入速度。
+- `upsert_many(records)`：基于单次 WAL 刷盘高速批量写入字典集合。
 - `get(id) -> dict | None`：按 ID 获取完整文档（文本、向量、元数据与时间戳）。
 - `delete(id) -> bool`：按 ID 删除文档。
+- `ids(*, where=None, offset=0, limit=0) -> list[str]`：支持元数据前置过滤与分页的 ID 列表查询。
 - `search(query=None, *, vector=None, where=None, mode="rrf", alpha=0.5, rrf_k=60.0, half_life_days=0.0, now=0.0, top_k=10, nprobe=0) -> list[SearchHit]`
   - 无缝支持**混合检索**（`query` + `vector`）、**纯关键词**（`query`）、**纯向量**（`vector`）以及**纯元数据条件查询**（`where`）。
-  - 支持的 `where` 操作符：等值简写（`{"k": v}`）、`$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`。
-- `build_index(*, nlist=0, nprobe=0, max_iters=12)`：构建纯 C99 K-means++ IVF 近似索引（传 `0` 时按样本规模自动选择最优参数）。
-- `drop_index()`：移除 IVF 索引并恢复为精确 SIMD 扫描。
-- `compact()`：原子重写 `.hdb` 文件并紧缩内存槽位（自动保持 IVF 索引可用）。
+  - 支持的 `where` 操作符：等值简写（`{"k": v}`）、`$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$prefix`、`$contains`、`$exists`。
+- `build_index(*, nlist=0, nprobe=0, max_iters=12)`：构建纯 C99 K-means++ IVF 近似索引，并将聚类中心**持久化进 `.hdb` 文件**（重启打开自动恢复，无需重新训练）。
+- `drop_index()`：移除 IVF 索引（写入持久化记录）并恢复为精确 SIMD 扫描。
+- `compact()`：原子重写 `.hdb` 文件并紧缩内存槽位（自动保留持久化 IVF 聚类中心）。
 - `stats() -> dict`：返回文档数、槽位统计、唯一词项数、维度、量化模式、文件大小以及 IVF 索引状态。
 - `close()`：刷盘并关闭数据库句柄。
 
 ### 纯 C99 核心库独立调用
 
-`core/` 目录下的 C99 引擎不依赖任何 Python 头文件，可直接嵌入 C/C++ 项目：
+`core/` 目录下的 C99 引擎不依赖任何 Python 头文件，同时也提供 `stb` 风格单头文件 [`single_include/hybrilite.h`](single_include/hybrilite.h)：
 
 ```bash
-make test       # 编译并运行纯 C99 单元测试（含 IVF 索引测试）
-make test-asan  # 在 Linux 下启用 ASan + UBSan 进行内存安全检测
+make test               # 编译并运行纯 C99 单元测试（含持久化 IVF 测试）
+make test-single-header # 验证单头文件 single_include/hybrilite.h
+make test-asan          # 在 Linux 下启用 ASan + UBSan 进行内存安全检测
 ```
 
 更多单文件二进制格式与底层架构细节，请查阅 [core/include/hybrilite.h](core/include/hybrilite.h) 和 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)。
@@ -185,7 +202,8 @@ make test-asan  # 在 Linux 下启用 ASan + UBSan 进行内存安全检测
 
 - [x] **v0.1**：零依赖纯 C99 内核、单文件 `.hdb`（CRC32 WAL + 崩溃截断恢复 + 原子 `compact()`）、中英/代码混合分词 BM25、AVX2/NEON SIMD + `int8` 量化、C 层前置元数据过滤、RRF/加权融合、指数时间衰减、Python Stable ABI（`abi3`）。
 - [x] **v0.2**：纯 C99 K-means++ **IVF 近似索引**（`build_index` / `nprobe`）、**CLI 命令行工具**、**零依赖内置 MCP Server**（`hybrilite serve`）、可复现的**中英双语 SVG 性能对比图**。
-- [ ] **v0.3**：将 IVF 聚类中心持久化进 `.hdb` 快照、可选 HNSW 图索引、发布 `stb` 风格单头文件 C 库。
+- [x] **v0.3**：**IVF 索引持久化进 `.hdb`**、增强元数据前置过滤（`$prefix` / `$contains` / `$exists`）、**延迟刷盘批量写入**（`with db.batch():`）、`ids()` 分页与 CLI `export`/`delete`、**`stb` 风格单头文件 C99 库**与 **GitHub Releases 全平台预编译安装包**。
+- [ ] **v0.4**：可选 HNSW 图索引与可插拔本地 Embedding 适配器。
 
 ---
 

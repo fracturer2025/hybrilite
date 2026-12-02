@@ -6,13 +6,14 @@ Zero-dependency, single-file C99 hybrid search engine
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from os import PathLike
-from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Union
 
 from . import _core
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = ["HybridDB", "SearchHit", "open", "__version__"]
 
 QuantizeMode = Literal["f32", "int8"]
@@ -78,26 +79,47 @@ class HybridDB:
         meta_dict = dict(meta) if meta is not None else None
         self._native.upsert(id, text, vector, meta_dict, float(timestamp))
 
+    @contextmanager
+    def batch(self) -> Iterator["HybridDB"]:
+        """Defer WAL disk flushes until exiting the block for high-speed bulk writes."""
+        self._native.begin_batch()
+        try:
+            yield self
+        finally:
+            self._native.end_batch()
+
     def upsert_many(
         self,
         records: Iterable[Mapping[str, Any]],
     ) -> int:
-        """Insert or update multiple documents from an iterable of dicts.
+        """Insert or update multiple documents using a single deferred WAL flush.
 
         Each dict accepts keys: ``id`` (required), ``text``, ``vector``,
         ``meta``, and ``timestamp``.
         """
         count = 0
-        for rec in records:
-            self.upsert(
-                id=rec["id"],
-                text=rec.get("text", ""),
-                vector=rec.get("vector"),
-                meta=rec.get("meta"),
-                timestamp=rec.get("timestamp", 0.0),
-            )
-            count += 1
+        with self.batch():
+            for rec in records:
+                self.upsert(
+                    id=rec["id"],
+                    text=rec.get("text", ""),
+                    vector=rec.get("vector"),
+                    meta=rec.get("meta"),
+                    timestamp=rec.get("timestamp", 0.0),
+                )
+                count += 1
         return count
+
+    def ids(
+        self,
+        *,
+        where: Optional[Mapping[str, Any]] = None,
+        offset: int = 0,
+        limit: int = 0,
+    ) -> List[str]:
+        """List document IDs matching an optional metadata filter."""
+        where_dict = dict(where) if where is not None else None
+        return self._native.list_ids(where=where_dict, offset=int(offset), limit=int(limit))
 
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         """Retrieve a document by ID, or ``None`` if it does not exist."""

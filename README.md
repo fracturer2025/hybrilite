@@ -7,8 +7,9 @@
 *A zero-dependency, single-file C99 hybrid search engine (BM25 + SIMD/IVF Vector + Metadata Pre-Filtering + Recency Decay + Built-in MCP Server) for Python.*
 
 [![CI](https://github.com/fracturer2025/hybrilite/actions/workflows/ci.yml/badge.svg)](https://github.com/fracturer2025/hybrilite/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/fracturer2025/hybrilite?label=Release)](https://github.com/fracturer2025/hybrilite/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![C99](https://img.shields.io/badge/Core-Pure%20C99%20(~118KB)-00599C.svg)]()
+[![C99](https://img.shields.io/badge/Core-Pure%20C99%20(~120KB)-00599C.svg)]()
 [![Python](https://img.shields.io/badge/Python-3.9%2B%20(Stable%20ABI)-3776AB.svg)]()
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-brightgreen.svg)]()
 
@@ -68,16 +69,27 @@ Measured on Python 3.13. Reproduce locally and regenerate the SVG charts with `p
 
 ### Installation
 
+**Option 1 — Precompiled Wheel (No C compiler required, Python 3.9–3.13+):**
+
+Download the `.whl` for Windows / macOS / Linux from [GitHub Releases](https://github.com/fracturer2025/hybrilite/releases/latest) and install directly:
+
 ```bash
-pip install hybrilite
+pip install hybrilite-0.3.0-cp39-abi3-*.whl
 ```
 
-Or build from source:
+**Option 2 — Install from Git source:**
 
 ```bash
-git clone https://github.com/fracturer2025/hybrilite.git
-cd hybrilite
-pip install -e .
+pip install git+https://github.com/fracturer2025/hybrilite.git
+```
+
+**Option 3 — Single-Header C99 Library (C / C++ projects):**
+
+Download [`single_include/hybrilite.h`](single_include/hybrilite.h) (or from GitHub Releases) and drop it into your project:
+
+```c
+#define HYBRILITE_IMPLEMENTATION
+#include "hybrilite.h"
 ```
 
 ### 1. Python Hybrid Agent Memory API
@@ -133,14 +145,16 @@ Add to your MCP client configuration (`claude_desktop_config.json`, Cursor, or A
 }
 ```
 
-Exposed MCP tools: `memory_upsert`, `memory_search`, `memory_get`, `memory_delete`, and `memory_stats`.
+Exposed MCP tools: `memory_upsert`, `memory_search`, `memory_get`, `memory_delete`, `memory_list`, `memory_compact`, and `memory_stats`.
 
 ### 3. Command-Line Interface (CLI)
 
 ```bash
 hybrilite init memory.hdb --dim 0
 hybrilite ingest memory.hdb docs.jsonl
-hybrilite search memory.hdb "hybrid search 混合检索" --where '{"topic":"tech"}' --top-k 5
+hybrilite search memory.hdb "hybrid search 混合检索" --where '{"path":{"$prefix":"src/"}}' --top-k 5
+hybrilite export memory.hdb backup.jsonl --where '{"topic":"tech"}'
+hybrilite delete memory.hdb --id mem_001
 hybrilite stats memory.hdb
 hybrilite compact memory.hdb
 ```
@@ -156,25 +170,28 @@ hybrilite compact memory.hdb
 
 ### `HybridDB` Methods
 - `upsert(id, text="", vector=None, meta=None, timestamp=0.0)` — Insert or overwrite a document (appends a CRC32-protected WAL record; incrementally updates IVF if built).
-- `upsert_many(records)` — Batch insert/update an iterable of dicts.
+- `batch()` — Context manager (`with db.batch():`) that defers WAL flushes until block exit for high-speed bulk writes.
+- `upsert_many(records)` — Batch insert/update an iterable of dicts using a single WAL flush.
 - `get(id) -> dict | None` — Fetch document text, vector, metadata, and timestamp.
 - `delete(id) -> bool` — Delete a document by ID.
+- `ids(*, where=None, offset=0, limit=0) -> list[str]` — Paginated ID listing with optional metadata pre-filtering.
 - `search(query=None, *, vector=None, where=None, mode="rrf", alpha=0.5, rrf_k=60.0, half_life_days=0.0, now=0.0, top_k=10, nprobe=0) -> list[SearchHit]`
   - Supports **hybrid** (`query` + `vector`), **BM25-only** (`query`), **vector-only** (`vector`), or **metadata-only** (`where`) queries.
-  - Supported `where` operators: exact match (`{"k": v}`), `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`.
-- `build_index(*, nlist=0, nprobe=0, max_iters=12)` — Train a pure C99 K-means++ IVF approximate index (auto-tunes `nlist`/`nprobe` when `0`).
-- `drop_index()` — Drop the IVF index and revert to exact SIMD scan.
-- `compact()` — Atomically rewrites `.hdb` and compacts in-memory slots (preserving IVF if active).
+  - Supported `where` operators: exact match (`{"k": v}`), `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$prefix`, `$contains`, `$exists`.
+- `build_index(*, nlist=0, nprobe=0, max_iters=12)` — Train a pure C99 K-means++ IVF approximate index and persist centroids inside `.hdb` (restored automatically on reopen!).
+- `drop_index()` — Drop the IVF index (persisted in WAL) and revert to exact SIMD scan.
+- `compact()` — Atomically rewrites `.hdb` and compacts in-memory slots (preserving persisted IVF centroids if active).
 - `stats() -> dict` — Returns `doc_count`, `total_slots`, `dead_slots`, `unique_terms`, `dim`, `quantize`, `file_size_bytes`, `ivf_built`, `ivf_nlist`, `ivf_nprobe`.
 - `close()` — Flushes and closes the database handle.
 
 ### Pure C99 Library Usage
 
-HybriLite's core in `core/` has zero Python dependencies and can be embedded directly into any C/C++ project:
+HybriLite's core in `core/` has zero Python dependencies and is also distributed as a single-header C99 file (`single_include/hybrilite.h`):
 
 ```bash
-make test       # Build & run C99 unit tests (including IVF)
-make test-asan  # Run with AddressSanitizer + UndefinedBehaviorSanitizer
+make test               # Build & run C99 unit tests (including persisted IVF)
+make test-single-header # Verify stb-style single_include/hybrilite.h
+make test-asan          # Run with AddressSanitizer + UndefinedBehaviorSanitizer
 ```
 
 See [core/include/hybrilite.h](core/include/hybrilite.h) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the binary format and C API specification.
@@ -185,7 +202,8 @@ See [core/include/hybrilite.h](core/include/hybrilite.h) and [docs/ARCHITECTURE.
 
 - [x] **v0.1**: Zero-dependency C99 core, single-file `.hdb` CRC32 WAL + atomic `compact()`, EN/Code/CJK BM25, AVX2/NEON SIMD + `int8` quantization, C-level pre-filtering, RRF/weighted fusion, recency decay, Python Stable ABI (`abi3`).
 - [x] **v0.2**: Pure C99 K-means++ **IVF ANN index** (`build_index` / `nprobe`), **CLI tool**, **zero-dependency MCP Server** (`hybrilite serve`), and reproducible **bilingual SVG benchmark suite**.
-- [ ] **v0.3**: Persisted IVF centroids inside `.hdb` snapshots, optional HNSW graph index, and `stb`-style single-header (`hybrilite.h`) C distribution.
+- [x] **v0.3**: **Persisted IVF snapshots** inside `.hdb`, richer pre-filters (`$prefix`, `$contains`, `$exists`), deferred **batch WAL writes**, `ids()` + CLI `export`/`delete`, **single-header C99 amalgamation** (`single_include/hybrilite.h`), and prebuilt **GitHub Release wheels**.
+- [ ] **v0.4**: Optional HNSW graph index & built-in pluggable local embedding providers.
 
 ---
 

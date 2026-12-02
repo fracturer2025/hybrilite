@@ -62,7 +62,7 @@ Immediately following the 32-byte header is a stream of variable-length frames:
 +-----------+-----------------+-------------+------------------------+
 ```
 
-- `rec_type`: `1 = UPSERT`, `2 = DELETE`.
+- `rec_type`: `1 = UPSERT`, `2 = DELETE`, `3 = IVF` (persisted `nlist`, `nprobe`, and `nlist * dim` float32 centroids), `4 = IVF_DROP`.
 - `crc32`: Standard IEEE 802.3 CRC32 computed over `[rec_type][payload_len][payload]`.
 - **Crash recovery**: On `hl_open()`, frames are replayed sequentially. If a trailing frame is truncated or fails CRC32 verification (e.g., power loss mid-write), the file is cleanly truncated to the end of the last valid record.
 - **Compaction (`hl_compact`)**: Writes only currently live documents to `<path>.tmp`, flushes and closes, atomically replaces `<path>`, and rebuilds the in-memory arenas with zero dead slots.

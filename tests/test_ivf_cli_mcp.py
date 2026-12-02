@@ -107,7 +107,15 @@ def test_mcp_server_protocol_and_stdio(tmp_path):
         # 3. tools/list
         tools_resp = srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
-        assert {"memory_upsert", "memory_search", "memory_get", "memory_delete", "memory_stats"} == tool_names
+        assert {
+            "memory_upsert",
+            "memory_search",
+            "memory_get",
+            "memory_delete",
+            "memory_list",
+            "memory_compact",
+            "memory_stats",
+        } == tool_names
 
         # 4. upsert via stdio loop
         requests = [
@@ -181,3 +189,57 @@ def test_mcp_subprocess_smoke(tmp_path):
     )
     resp = json.loads(proc.stdout.strip())
     assert resp == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def test_v03_persisted_ivf_filters_batch_ids_and_cli_export(tmp_path, capsys):
+    db_file = tmp_path / "v03_demo.hdb"
+    export_file = tmp_path / "exported.jsonl"
+
+    rng = random.Random(7)
+    dim = 8
+    centers = [_norm([rng.gauss(0, 1) for _ in range(dim)]) for _ in range(4)]
+
+    # Bulk batch insert + build persisted IVF
+    with hybrilite.open(db_file, dim=dim, quantize="int8") as db:
+        with db.batch():
+            for i in range(40):
+                c = centers[i % 4]
+                vec = [c[d] + rng.gauss(0, 0.1) for d in range(dim)]
+                meta = {
+                    "path": f"src/core/mod_{i}.c" if i % 2 == 0 else f"tests/test_{i}.py",
+                    "summary": "URGENT memory leak fix" if i % 4 == 0 else "regular note",
+                }
+                if i % 5 != 0:
+                    meta["owner"] = "alice"
+                db.upsert(f"doc_{i:02d}", f"document {i}", vec, meta)
+        db.build_index(nlist=4, nprobe=2)
+
+    # Reopen: IVF must already be restored from .hdb without calling build_index!
+    with hybrilite.open(db_file) as db2:
+        st = db2.stats()
+        assert st["ivf_built"] is True
+        assert st["ivf_nlist"] == 4
+        assert st["ivf_nprobe"] == 2
+
+        # $prefix + $contains (case-insensitive)
+        ids_pref = db2.ids(where={"path": {"$prefix": "src/core/"}, "summary": {"$contains": "urgent"}})
+        assert len(ids_pref) == 10
+
+        # $exists False + pagination
+        ids_no_owner = db2.ids(where={"owner": {"$exists": False}}, offset=2, limit=4)
+        assert len(ids_no_owner) == 4
+
+        # Search with $prefix + persisted IVF
+        hits = db2.search(vector=centers[0], where={"path": {"$prefix": "src/core/"}}, top_k=5)
+        assert len(hits) == 5
+        assert all(h.meta["path"].startswith("src/core/") for h in hits)
+
+    # CLI export & delete
+    assert cli_main(["export", str(db_file), str(export_file), "--where", '{"path":{"$prefix":"src/core/"}}']) == 0
+    lines = [json.loads(l) for l in export_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(lines) == 20
+
+    assert cli_main(["delete", str(db_file), "--id", "doc_00"]) == 0
+    del_out = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert del_out["deleted"] is True
+    assert del_out["doc_count"] == 39

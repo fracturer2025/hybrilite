@@ -247,6 +247,44 @@ hl_status_t hl_ivf_build(hl_db_t *db, uint32_t nlist, uint32_t nprobe, uint32_t 
     return HL_OK;
 }
 
+hl_status_t hl_ivf_restore(hl_db_t *db, uint32_t nlist, uint32_t nprobe, const float *centroids) {
+    if (!db || db->dim == 0 || nlist == 0 || !centroids) return HL_ERR_INVALID_ARG;
+    if (nprobe == 0) nprobe = 1;
+    if (nprobe > nlist) nprobe = nlist;
+
+    float *c_copy = (float *)malloc((size_t)nlist * db->dim * sizeof(float));
+    hl_ivf_bucket_t *buckets = (hl_ivf_bucket_t *)calloc(nlist, sizeof(hl_ivf_bucket_t));
+    if (!c_copy || !buckets) {
+        free(c_copy);
+        free(buckets);
+        return HL_ERR_NOMEM;
+    }
+    memcpy(c_copy, centroids, (size_t)nlist * db->dim * sizeof(float));
+
+    hl_status_t st = HL_OK;
+    for (size_t s = 0; s < db->doc_slots; s++) {
+        if (!db->docs[s].alive || !db->docs[s].has_vec) continue;
+        uint32_t best = nearest_centroid(db, (uint32_t)s, c_copy, nlist);
+        st = bucket_push(&buckets[best], (uint32_t)s);
+        if (st != HL_OK) break;
+    }
+
+    if (st != HL_OK) {
+        for (uint32_t i = 0; i < nlist; i++) free(buckets[i].slots);
+        free(buckets);
+        free(c_copy);
+        return st;
+    }
+
+    hl_ivf_free(&db->ivf);
+    db->ivf.built = 1;
+    db->ivf.nlist = nlist;
+    db->ivf.default_nprobe = nprobe;
+    db->ivf.centroids = c_copy;
+    db->ivf.buckets = buckets;
+    return HL_OK;
+}
+
 hl_status_t hl_ivf_add_slot(hl_db_t *db, uint32_t slot) {
     if (!db || !db->ivf.built || !db->docs[slot].has_vec || db->dim == 0) return HL_OK;
     uint32_t best = nearest_centroid(db, slot, db->ivf.centroids, db->ivf.nlist);

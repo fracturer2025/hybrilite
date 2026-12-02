@@ -67,7 +67,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
                 },
                 "where": {
                     "type": "object",
-                    "description": "Optional metadata pre-filter (supports exact match, $eq, $ne, $gt, $gte, $lt, $lte, $in).",
+                    "description": "Optional metadata pre-filter (supports exact match, $eq, $ne, $gt, $gte, $lt, $lte, $in, $prefix, $contains, $exists).",
                 },
                 "mode": {
                     "type": "string",
@@ -112,6 +112,26 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
                 "id": {"type": "string", "description": "Memory ID to delete."},
             },
             "required": ["id"],
+        },
+    },
+    {
+        "name": "memory_list",
+        "description": "List stored memory IDs with optional metadata pre-filtering and pagination.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "where": {"type": "object", "description": "Optional metadata pre-filter."},
+                "offset": {"type": "integer", "default": 0},
+                "limit": {"type": "integer", "default": 50},
+            },
+        },
+    },
+    {
+        "name": "memory_compact",
+        "description": "Compact the .hdb file and reclaim deleted/overwritten storage space.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
         },
     },
     {
@@ -193,6 +213,20 @@ class HybriLiteMCPServer:
             if name == "memory_delete":
                 deleted = self.db.delete(str(args["id"]))
                 return self._tool_result({"deleted": deleted, "id": str(args["id"]), "doc_count": len(self.db)})
+
+            if name == "memory_list":
+                ids = self.db.ids(
+                    where=args.get("where"),
+                    offset=int(args.get("offset", 0)),
+                    limit=int(args.get("limit", 50)),
+                )
+                return self._tool_result({"count": len(ids), "ids": ids})
+
+            if name == "memory_compact":
+                before = self.db.stats()["file_size_bytes"]
+                self.db.compact()
+                after = self.db.stats()["file_size_bytes"]
+                return self._tool_result({"status": "compacted", "before_bytes": before, "after_bytes": after})
 
             if name == "memory_stats":
                 return self._tool_result(self.db.stats())

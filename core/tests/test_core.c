@@ -194,10 +194,71 @@ static void test_ivf_index_and_incremental_insert(void) {
     printf("[PASS] test_ivf_index_and_incremental_insert\n");
 }
 
+static void test_v03_persisted_ivf_filters_batch_and_list(void) {
+    const char *path = "test_core_v03.hdb";
+    remove(path);
+
+    hl_db_t *db = NULL;
+    assert(hl_open(path, 8, HL_QUANT_INT8, &db) == HL_OK);
+    assert(hl_begin_batch(db) == HL_OK);
+
+    for (int i = 0; i < 64; i++) {
+        float v[8];
+        int c = i % 4;
+        for (int d = 0; d < 8; d++) v[d] = (d / 2 == c) ? 1.0f : 0.05f;
+        char id[32], pbuf[64];
+        snprintf(id, sizeof(id), "item_%02d", i);
+        snprintf(pbuf, sizeof(pbuf), "%s/file_%d.c", (i % 2 == 0) ? "src/core" : "tests/unit", i);
+
+        hl_meta_entry_t m[2];
+        m[0].key = "path"; m[0].type = HL_META_STR; m[0].val.str_val = pbuf;
+        m[1].key = "note"; m[1].type = HL_META_STR; m[1].val.str_val = (i % 4 == 0) ? "URGENT fix" : "normal";
+        assert(hl_upsert(db, id, "batch document", v, m, (i % 8 == 0) ? 1 : 2, 1700000000.0 + i) == HL_OK);
+    }
+    assert(hl_end_batch(db) == HL_OK);
+
+    assert(hl_build_index(db, 4, 2, 10) == HL_OK);
+    hl_close(db);
+    db = NULL;
+
+    /* Reopen: IVF index must be restored from .hdb without calling build_index! */
+    assert(hl_open(path, 0, HL_QUANT_F32, &db) == HL_OK);
+    hl_stats_t st;
+    assert(hl_stats(db, &st) == HL_OK);
+    assert(st.doc_count == 64);
+    assert(st.ivf_built == 1);
+    assert(st.ivf_nlist == 4);
+    assert(st.ivf_nprobe == 2);
+
+    /* Test $prefix + $contains + $exists via hl_list_ids */
+    hl_filter_cond_t flt[2];
+    memset(flt, 0, sizeof(flt));
+    flt[0].key = "path"; flt[0].op = HL_OP_PREFIX; flt[0].type = HL_META_STR; flt[0].val.str_val = "src/core/";
+    flt[1].key = "note"; flt[1].op = HL_OP_CONTAINS; flt[1].type = HL_META_STR; flt[1].val.str_val = "urgent";
+
+    char **ids = NULL;
+    size_t nids = 0;
+    assert(hl_list_ids(db, flt, 2, 0, 100, &ids, &nids) == HL_OK);
+    assert(nids == 8); /* i % 4 == 0 && i % 8 != 0 => 8 docs */
+    hl_free_ids(ids, nids);
+
+    hl_filter_cond_t ex;
+    memset(&ex, 0, sizeof(ex));
+    ex.key = "note"; ex.op = HL_OP_EXISTS; ex.type = HL_META_BOOL; ex.val.bool_val = 0;
+    assert(hl_list_ids(db, &ex, 1, 0, 100, &ids, &nids) == HL_OK);
+    assert(nids == 8); /* i % 8 == 0 => 8 docs without "note" */
+    hl_free_ids(ids, nids);
+
+    hl_close(db);
+    remove(path);
+    printf("[PASS] test_v03_persisted_ivf_filters_batch_and_list\n");
+}
+
 int main(void) {
     test_basic_crud_and_persistence();
     test_time_decay();
     test_ivf_index_and_incremental_insert();
+    test_v03_persisted_ivf_filters_batch_and_list();
     printf("All C99 core tests passed!\n");
     return 0;
 }

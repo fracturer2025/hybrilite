@@ -156,6 +156,26 @@ static const hl_meta_owned_t *find_meta(const hl_doc_slot_t *doc, const char *ke
     return NULL;
 }
 
+static char hl_ascii_lower(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
+static int hl_str_contains_ci(const char *haystack, const char *needle) {
+    if (!haystack || !needle) return 0;
+    size_t nlen = strlen(needle);
+    if (nlen == 0) return 1;
+    size_t hlen = strlen(haystack);
+    if (nlen > hlen) return 0;
+    for (size_t i = 0; i <= hlen - nlen; i++) {
+        size_t j = 0;
+        while (j < nlen && hl_ascii_lower(haystack[i + j]) == hl_ascii_lower(needle[j])) {
+            j++;
+        }
+        if (j == nlen) return 1;
+    }
+    return 0;
+}
+
 int hl_doc_matches_filters(
     const hl_doc_slot_t *doc,
     const hl_filter_cond_t *filters,
@@ -167,9 +187,30 @@ int hl_doc_matches_filters(
         const hl_filter_cond_t *f = &filters[i];
         const hl_meta_owned_t *m = find_meta(doc, f->key);
 
+        if (f->op == HL_OP_EXISTS) {
+            int want = f->val.bool_val ? 1 : 0;
+            int has = m != NULL ? 1 : 0;
+            if (has != want) return 0;
+            continue;
+        }
+
         if (!m) {
             if (f->op == HL_OP_NE) continue;
             return 0;
+        }
+
+        if (f->op == HL_OP_PREFIX) {
+            if (m->type != HL_META_STR || f->type != HL_META_STR) return 0;
+            const char *pfx = f->val.str_val ? f->val.str_val : "";
+            size_t plen = strlen(pfx);
+            if (strncmp(m->val.str_val, pfx, plen) != 0) return 0;
+            continue;
+        }
+
+        if (f->op == HL_OP_CONTAINS) {
+            if (m->type != HL_META_STR || f->type != HL_META_STR) return 0;
+            if (!hl_str_contains_ci(m->val.str_val, f->val.str_val ? f->val.str_val : "")) return 0;
+            continue;
         }
 
         if (f->op == HL_OP_IN) {

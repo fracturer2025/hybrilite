@@ -34,21 +34,44 @@ def _cmd_upsert(args: argparse.Namespace) -> int:
 def _cmd_ingest(args: argparse.Namespace) -> int:
     count = 0
     with open_db(args.db, dim=args.dim, quantize=args.quantize) as db:
-        with open(args.jsonl, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                rec = json.loads(line)
-                db.upsert(
-                    id=str(rec["id"]),
-                    text=str(rec.get("text", "")),
-                    vector=rec.get("vector"),
-                    meta=rec.get("meta"),
-                    timestamp=float(rec.get("timestamp", 0.0)),
-                )
-                count += 1
+        with db.batch():
+            with open(args.jsonl, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    rec = json.loads(line)
+                    db.upsert(
+                        id=str(rec["id"]),
+                        text=str(rec.get("text", "")),
+                        vector=rec.get("vector"),
+                        meta=rec.get("meta"),
+                        timestamp=float(rec.get("timestamp", 0.0)),
+                    )
+                    count += 1
         print(json.dumps({"ingested": count, "stats": db.stats()}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_delete(args: argparse.Namespace) -> int:
+    with open_db(args.db) as db:
+        deleted = db.delete(args.id)
+        print(json.dumps({"deleted": deleted, "id": args.id, "doc_count": len(db)}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    where = json.loads(args.where) if args.where else None
+    count = 0
+    with open_db(args.db) as db:
+        doc_ids = db.ids(where=where)
+        with open(args.jsonl, "w", encoding="utf-8") as fh:
+            for doc_id in doc_ids:
+                doc = db.get(doc_id)
+                if doc is not None:
+                    fh.write(json.dumps(doc, ensure_ascii=False) + "\n")
+                    count += 1
+    print(json.dumps({"exported": count, "output": args.jsonl}, ensure_ascii=False))
     return 0
 
 
@@ -148,6 +171,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_ing.add_argument("--dim", type=int, default=0)
     p_ing.add_argument("--quantize", choices=["f32", "int8"], default="int8")
     p_ing.set_defaults(func=_cmd_ingest)
+
+    p_del = sub.add_parser("delete", help="Delete a document by ID.")
+    p_del.add_argument("db", help="Path to .hdb database file.")
+    p_del.add_argument("--id", required=True, help="Document ID to delete.")
+    p_del.set_defaults(func=_cmd_delete)
+
+    p_exp = sub.add_parser("export", help="Export matching documents to a JSONL file.")
+    p_exp.add_argument("db", help="Path to .hdb database file.")
+    p_exp.add_argument("jsonl", help="Path to output .jsonl file.")
+    p_exp.add_argument("--where", default=None, help="Optional JSON filter object.")
+    p_exp.set_defaults(func=_cmd_export)
 
     p_s = sub.add_parser("search", help="Run keyword, vector, or hybrid search.")
     p_s.add_argument("db", help="Path to .hdb database file.")

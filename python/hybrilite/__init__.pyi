@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from os import PathLike
 from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Sequence, Union
 
@@ -45,7 +46,15 @@ class HybridDB:
         meta: Optional[Mapping[str, Any]] = None,
         timestamp: float = 0.0,
     ) -> None: ...
+    def batch(self) -> AbstractContextManager["HybridDB"]: ...
     def upsert_many(self, records: Iterable[Mapping[str, Any]]) -> int: ...
+    def ids(
+        self,
+        *,
+        where: Optional[Mapping[str, Any]] = None,
+        offset: int = 0,
+        limit: int = 0,
+    ) -> List[str]: ...
     def get(self, id: str) -> Optional[Dict[str, Any]]: ...
     def delete(self, id: str) -> bool: ...
     def search(

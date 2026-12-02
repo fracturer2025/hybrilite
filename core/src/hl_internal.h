@@ -138,6 +138,7 @@ struct hl_db {
     hl_id_map_t id_map;
     hl_bm25_index_t bm25;
     hl_ivf_index_t ivf;
+    int in_batch;
 };
 
 /* ---------- Tokenizer (hl_tokenizer.c) ---------- */
@@ -187,6 +188,7 @@ int hl_doc_matches_filters(
 void hl_ivf_init(hl_ivf_index_t *ivf);
 void hl_ivf_free(hl_ivf_index_t *ivf);
 hl_status_t hl_ivf_build(hl_db_t *db, uint32_t nlist, uint32_t nprobe, uint32_t max_iters);
+hl_status_t hl_ivf_restore(hl_db_t *db, uint32_t nlist, uint32_t nprobe, const float *centroids);
 hl_status_t hl_ivf_add_slot(hl_db_t *db, uint32_t slot);
 hl_status_t hl_ivf_score(
     const hl_db_t *db,
@@ -202,6 +204,9 @@ uint32_t hl_crc32(const void *data, size_t len);
 hl_status_t hl_storage_open_and_replay(hl_db_t *db);
 hl_status_t hl_storage_append_upsert(hl_db_t *db, uint32_t slot);
 hl_status_t hl_storage_append_delete(hl_db_t *db, const char *id);
+hl_status_t hl_storage_append_ivf(hl_db_t *db);
+hl_status_t hl_storage_append_ivf_drop(hl_db_t *db);
+hl_status_t hl_storage_flush(hl_db_t *db);
 hl_status_t hl_storage_compact(hl_db_t *db);
 size_t hl_storage_file_size(const hl_db_t *db);
 

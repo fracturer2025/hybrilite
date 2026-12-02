@@ -18,6 +18,8 @@
 
 #define HL_REC_UPSERT 1U
 #define HL_REC_DELETE 2U
+#define HL_REC_IVF 3U
+#define HL_REC_IVF_DROP 4U
 
 /* ---------- CRC32 (IEEE 802.3) ---------- */
 uint32_t hl_crc32(const void *data, size_t len) {
@@ -175,7 +177,7 @@ static hl_status_t write_header(FILE *fp, uint32_t dim, hl_quant_t quantize) {
     return HL_OK;
 }
 
-static hl_status_t write_record(FILE *fp, uint8_t rec_type, const uint8_t *payload, size_t payload_len) {
+static hl_status_t write_record(FILE *fp, uint8_t rec_type, const uint8_t *payload, size_t payload_len, int do_flush) {
     uint8_t frame[9];
     frame[0] = rec_type;
     put_u32(frame + 1, (uint32_t)payload_len);
@@ -192,7 +194,18 @@ static hl_status_t write_record(FILE *fp, uint8_t rec_type, const uint8_t *paylo
 
     if (fwrite(frame, 1, 9, fp) != 9) return HL_ERR_IO;
     if (payload_len > 0 && fwrite(payload, 1, payload_len, fp) != payload_len) return HL_ERR_IO;
-    if (fflush(fp) != 0) return HL_ERR_IO;
+    if (do_flush && fflush(fp) != 0) return HL_ERR_IO;
+    return HL_OK;
+}
+
+static hl_status_t serialize_ivf(const hl_db_t *db, hl_buf_t *b) {
+    if (!db->ivf.built || db->dim == 0) return HL_OK;
+    if (!buf_write_u32(b, db->ivf.nlist)) return HL_ERR_NOMEM;
+    if (!buf_write_u32(b, db->ivf.default_nprobe)) return HL_ERR_NOMEM;
+    size_t total = (size_t)db->ivf.nlist * db->dim;
+    for (size_t i = 0; i < total; i++) {
+        if (!buf_write_f32(b, db->ivf.centroids[i])) return HL_ERR_NOMEM;
+    }
     return HL_OK;
 }
 
@@ -377,6 +390,24 @@ static hl_status_t replay_delete(hl_db_t *db, const uint8_t *buf, size_t len) {
     return st;
 }
 
+static hl_status_t replay_ivf(hl_db_t *db, const uint8_t *buf, size_t len) {
+    if (len < 8 || db->dim == 0) return HL_ERR_CORRUPT;
+    uint32_t nlist = get_u32(buf);
+    uint32_t nprobe = get_u32(buf + 4);
+    size_t total = (size_t)nlist * db->dim;
+    if (8 + total * 4 != len) return HL_ERR_CORRUPT;
+    float *centroids = (float *)malloc(total * sizeof(float));
+    if (!centroids) return HL_ERR_NOMEM;
+    size_t off = 8;
+    for (size_t i = 0; i < total; i++) {
+        centroids[i] = get_f32(buf + off);
+        off += 4;
+    }
+    hl_status_t st = hl_ivf_restore(db, nlist, nprobe, centroids);
+    free(centroids);
+    return st;
+}
+
 hl_status_t hl_storage_open_and_replay(hl_db_t *db) {
     if (!db->path) return HL_OK; /* :memory: */
 
@@ -465,6 +496,11 @@ hl_status_t hl_storage_open_and_replay(hl_db_t *db) {
             st = replay_upsert(db, check_buf + 5, plen);
         } else if (rec_type == HL_REC_DELETE) {
             st = replay_delete(db, check_buf + 5, plen);
+        } else if (rec_type == HL_REC_IVF) {
+            st = replay_ivf(db, check_buf + 5, plen);
+        } else if (rec_type == HL_REC_IVF_DROP) {
+            hl_ivf_free(&db->ivf);
+            st = HL_OK;
         } else {
             free(check_buf);
             truncate_file_at(fp, last_good);
@@ -489,7 +525,7 @@ hl_status_t hl_storage_append_upsert(hl_db_t *db, uint32_t slot) {
     hl_status_t st = serialize_upsert_slot(db, slot, &b);
     if (st == HL_OK) {
         fseek(db->fp, 0, SEEK_END);
-        st = write_record(db->fp, HL_REC_UPSERT, b.data, b.len);
+        st = write_record(db->fp, HL_REC_UPSERT, b.data, b.len, !db->in_batch);
     }
     free(b.data);
     return st;
@@ -504,10 +540,33 @@ hl_status_t hl_storage_append_delete(hl_db_t *db, const char *id) {
         st = HL_ERR_NOMEM;
     } else {
         fseek(db->fp, 0, SEEK_END);
-        st = write_record(db->fp, HL_REC_DELETE, b.data, b.len);
+        st = write_record(db->fp, HL_REC_DELETE, b.data, b.len, !db->in_batch);
     }
     free(b.data);
     return st;
+}
+
+hl_status_t hl_storage_append_ivf(hl_db_t *db) {
+    if (!db->fp || !db->ivf.built) return HL_OK;
+    hl_buf_t b = {0};
+    hl_status_t st = serialize_ivf(db, &b);
+    if (st == HL_OK) {
+        fseek(db->fp, 0, SEEK_END);
+        st = write_record(db->fp, HL_REC_IVF, b.data, b.len, !db->in_batch);
+    }
+    free(b.data);
+    return st;
+}
+
+hl_status_t hl_storage_append_ivf_drop(hl_db_t *db) {
+    if (!db->fp) return HL_OK;
+    fseek(db->fp, 0, SEEK_END);
+    return write_record(db->fp, HL_REC_IVF_DROP, NULL, 0, !db->in_batch);
+}
+
+hl_status_t hl_storage_flush(hl_db_t *db) {
+    if (!db->fp) return HL_OK;
+    return fflush(db->fp) == 0 ? HL_OK : HL_ERR_IO;
 }
 
 hl_status_t hl_storage_compact(hl_db_t *db) {
@@ -532,8 +591,18 @@ hl_status_t hl_storage_compact(hl_db_t *db) {
             b.len = 0;
             st = serialize_upsert_slot(db, (uint32_t)s, &b);
             if (st != HL_OK) break;
-            st = write_record(tfp, HL_REC_UPSERT, b.data, b.len);
+            st = write_record(tfp, HL_REC_UPSERT, b.data, b.len, 0);
             if (st != HL_OK) break;
+        }
+        if (st == HL_OK && db->ivf.built) {
+            b.len = 0;
+            st = serialize_ivf(db, &b);
+            if (st == HL_OK) {
+                st = write_record(tfp, HL_REC_IVF, b.data, b.len, 0);
+            }
+        }
+        if (st == HL_OK && fflush(tfp) != 0) {
+            st = HL_ERR_IO;
         }
         free(b.data);
     }

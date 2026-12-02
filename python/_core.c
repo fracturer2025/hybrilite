@@ -287,6 +287,9 @@ static int parse_op_name(const char *op_str, hl_filter_op_t *out_op) {
     if (strcmp(op_str, "$lt") == 0) { *out_op = HL_OP_LT; return 0; }
     if (strcmp(op_str, "$lte") == 0) { *out_op = HL_OP_LTE; return 0; }
     if (strcmp(op_str, "$in") == 0) { *out_op = HL_OP_IN; return 0; }
+    if (strcmp(op_str, "$prefix") == 0) { *out_op = HL_OP_PREFIX; return 0; }
+    if (strcmp(op_str, "$contains") == 0) { *out_op = HL_OP_CONTAINS; return 0; }
+    if (strcmp(op_str, "$exists") == 0) { *out_op = HL_OP_EXISTS; return 0; }
     PyErr_Format(PyExc_ValueError, "unsupported filter operator: %s", op_str);
     return -1;
 }
@@ -734,6 +737,70 @@ static PyObject *PyHybridDB_drop_index(PyHybridDB *self, PyObject *Py_UNUSED(ign
     Py_RETURN_NONE;
 }
 
+static PyObject *PyHybridDB_begin_batch(PyHybridDB *self, PyObject *Py_UNUSED(ignored)) {
+    if (ensure_open(self) < 0) return NULL;
+    hl_status_t st = hl_begin_batch(self->db);
+    if (st != HL_OK) { set_hl_error(st); return NULL; }
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyHybridDB_end_batch(PyHybridDB *self, PyObject *Py_UNUSED(ignored)) {
+    if (ensure_open(self) < 0) return NULL;
+    hl_status_t st;
+    Py_BEGIN_ALLOW_THREADS
+    st = hl_end_batch(self->db);
+    Py_END_ALLOW_THREADS
+    if (st != HL_OK) { set_hl_error(st); return NULL; }
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyHybridDB_list_ids(PyHybridDB *self, PyObject *args, PyObject *kwds) {
+    if (ensure_open(self) < 0) return NULL;
+    static char *kwlist[] = {"where", "offset", "limit", NULL};
+    PyObject *where_obj = Py_None;
+    Py_ssize_t offset = 0;
+    Py_ssize_t limit = 0;
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|Onn", kwlist, &where_obj, &offset, &limit)) {
+        return NULL;
+    }
+
+    py_filter_list_t fl;
+    if (py_parse_filters(where_obj, &fl) < 0) return NULL;
+
+    char **ids = NULL;
+    size_t count = 0;
+    hl_status_t st;
+    Py_BEGIN_ALLOW_THREADS
+    st = hl_list_ids(
+        self->db,
+        fl.conds,
+        fl.count,
+        offset > 0 ? (size_t)offset : 0,
+        limit > 0 ? (size_t)limit : 0,
+        &ids,
+        &count
+    );
+    Py_END_ALLOW_THREADS
+
+    free_filter_list(&fl);
+    if (st != HL_OK) { set_hl_error(st); return NULL; }
+
+    PyObject *list = PyList_New((Py_ssize_t)count);
+    if (!list) { hl_free_ids(ids, count); return NULL; }
+    for (size_t i = 0; i < count; i++) {
+        PyObject *s = PyUnicode_FromString(ids[i]);
+        if (!s) {
+            Py_DECREF(list);
+            hl_free_ids(ids, count);
+            return NULL;
+        }
+        PyList_SetItem(list, (Py_ssize_t)i, s);
+    }
+    hl_free_ids(ids, count);
+    return list;
+}
+
 static PyObject *PyHybridDB_compact(PyHybridDB *self, PyObject *Py_UNUSED(ignored)) {
     if (ensure_open(self) < 0) return NULL;
     hl_status_t st;
@@ -783,6 +850,9 @@ static PyMethodDef PyHybridDB_methods[] = {
     {"search",      (PyCFunction)(void (*)(void))PyHybridDB_search,      METH_VARARGS | METH_KEYWORDS,"Run hybrid BM25 + vector search."},
     {"build_index", (PyCFunction)(void (*)(void))PyHybridDB_build_index, METH_VARARGS | METH_KEYWORDS,"Build IVF approximate vector index."},
     {"drop_index",  (PyCFunction)(void (*)(void))PyHybridDB_drop_index,  METH_NOARGS,                 "Drop IVF index and use exact scan."},
+    {"begin_batch", (PyCFunction)(void (*)(void))PyHybridDB_begin_batch, METH_NOARGS,                 "Defer WAL flush until end_batch."},
+    {"end_batch",   (PyCFunction)(void (*)(void))PyHybridDB_end_batch,   METH_NOARGS,                 "Flush deferred WAL writes."},
+    {"list_ids",    (PyCFunction)(void (*)(void))PyHybridDB_list_ids,    METH_VARARGS | METH_KEYWORDS,"List document IDs matching optional filter."},
     {"compact",     (PyCFunction)(void (*)(void))PyHybridDB_compact,     METH_NOARGS,                 "Compact WAL file and in-memory slots."},
     {"stats",       (PyCFunction)(void (*)(void))PyHybridDB_stats,       METH_NOARGS,                 "Return database statistics."},
     {NULL, NULL, 0, NULL}

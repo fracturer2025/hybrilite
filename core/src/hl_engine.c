@@ -405,6 +405,85 @@ hl_status_t hl_delete(hl_db_t *db, const char *id, int *out_deleted) {
     return HL_OK;
 }
 
+hl_status_t hl_begin_batch(hl_db_t *db) {
+    if (!db) return HL_ERR_INVALID_ARG;
+    db->in_batch++;
+    return HL_OK;
+}
+
+hl_status_t hl_end_batch(hl_db_t *db) {
+    if (!db) return HL_ERR_INVALID_ARG;
+    if (db->in_batch > 0) db->in_batch--;
+    if (db->in_batch == 0) {
+        return hl_storage_flush(db);
+    }
+    return HL_OK;
+}
+
+hl_status_t hl_list_ids(
+    hl_db_t *db,
+    const hl_filter_cond_t *filters,
+    size_t filter_count,
+    size_t offset,
+    size_t limit,
+    char ***out_ids,
+    size_t *out_count
+) {
+    if (!db || !out_ids || !out_count) return HL_ERR_INVALID_ARG;
+    *out_ids = NULL;
+    *out_count = 0;
+    if (db->live_count == 0) return HL_OK;
+
+    size_t cap = (limit > 0 && limit < db->live_count) ? limit : db->live_count;
+    char **ids = (char **)malloc(cap * sizeof(char *));
+    if (!ids) return HL_ERR_NOMEM;
+
+    size_t matched = 0;
+    size_t count = 0;
+    for (size_t s = 0; s < db->doc_slots; s++) {
+        if (!db->docs[s].alive) continue;
+        if (filter_count > 0 && !hl_doc_matches_filters(&db->docs[s], filters, filter_count)) {
+            continue;
+        }
+        if (matched < offset) {
+            matched++;
+            continue;
+        }
+        matched++;
+        if (count == cap) {
+            size_t nc = cap * 2;
+            char **nids = (char **)realloc(ids, nc * sizeof(char *));
+            if (!nids) {
+                hl_free_ids(ids, count);
+                return HL_ERR_NOMEM;
+            }
+            ids = nids;
+            cap = nc;
+        }
+        ids[count] = hl_strdup(db->docs[s].id);
+        if (!ids[count]) {
+            hl_free_ids(ids, count);
+            return HL_ERR_NOMEM;
+        }
+        count++;
+        if (limit > 0 && count >= limit) break;
+    }
+
+    if (count == 0) {
+        free(ids);
+        ids = NULL;
+    }
+    *out_ids = ids;
+    *out_count = count;
+    return HL_OK;
+}
+
+void hl_free_ids(char **ids, size_t count) {
+    if (!ids) return;
+    for (size_t i = 0; i < count; i++) free(ids[i]);
+    free(ids);
+}
+
 /* ---------- Hybrid Search ---------- */
 typedef struct {
     uint32_t slot;
@@ -688,12 +767,21 @@ void hl_free_hits(hl_search_hit_t *hits, size_t count) {
 
 /* ---------- IVF Approximate Index ---------- */
 hl_status_t hl_build_index(hl_db_t *db, uint32_t nlist, uint32_t nprobe, uint32_t max_iters) {
-    return hl_ivf_build(db, nlist, nprobe, max_iters);
+    hl_status_t st = hl_ivf_build(db, nlist, nprobe, max_iters);
+    if (st != HL_OK) return st;
+    if (db->ivf.built) {
+        return hl_storage_append_ivf(db);
+    }
+    return HL_OK;
 }
 
 void hl_drop_index(hl_db_t *db) {
     if (!db) return;
+    int was_built = db->ivf.built;
     hl_ivf_free(&db->ivf);
+    if (was_built) {
+        (void)hl_storage_append_ivf_drop(db);
+    }
 }
 
 /* ---------- Compaction & Introspection ---------- */
@@ -703,10 +791,20 @@ hl_status_t hl_compact(hl_db_t *db) {
     int had_ivf = db->ivf.built;
     uint32_t old_nlist = db->ivf.nlist;
     uint32_t old_nprobe = db->ivf.default_nprobe;
+    float *saved_centroids = NULL;
+    if (had_ivf && db->dim > 0) {
+        size_t bytes = (size_t)old_nlist * db->dim * sizeof(float);
+        saved_centroids = (float *)malloc(bytes);
+        if (!saved_centroids) return HL_ERR_NOMEM;
+        memcpy(saved_centroids, db->ivf.centroids, bytes);
+    }
 
-    /* 1. Compact on-disk WAL first */
+    /* 1. Compact on-disk WAL first (includes persisted IVF record if built) */
     hl_status_t st = hl_storage_compact(db);
-    if (st != HL_OK) return st;
+    if (st != HL_OK) {
+        free(saved_centroids);
+        return st;
+    }
 
     /* 2. Rebuild in-memory arena & BM25 index tightly to reclaim dead slots */
     size_t live = db->live_count;
@@ -716,17 +814,17 @@ hl_status_t hl_compact(hl_db_t *db) {
     float *new_f32 = NULL;
     int8_t *new_i8 = NULL;
     float *new_scale = NULL;
-    if (!new_docs) return HL_ERR_NOMEM;
+    if (!new_docs) { free(saved_centroids); return HL_ERR_NOMEM; }
 
     if (db->dim > 0) {
         if (db->quantize == HL_QUANT_F32) {
             new_f32 = (float *)malloc(new_cap * (size_t)db->dim * sizeof(float));
-            if (!new_f32) { free(new_docs); return HL_ERR_NOMEM; }
+            if (!new_f32) { free(saved_centroids); free(new_docs); return HL_ERR_NOMEM; }
         } else {
             new_i8 = (int8_t *)malloc(new_cap * (size_t)db->dim * sizeof(int8_t));
             new_scale = (float *)malloc(new_cap * sizeof(float));
             if (!new_i8 || !new_scale) {
-                free(new_docs); free(new_i8); free(new_scale);
+                free(saved_centroids); free(new_docs); free(new_i8); free(new_scale);
                 return HL_ERR_NOMEM;
             }
         }
@@ -757,6 +855,7 @@ hl_status_t hl_compact(hl_db_t *db) {
     }
 
     if (st != HL_OK) {
+        free(saved_centroids);
         free(new_docs); free(new_f32); free(new_i8); free(new_scale);
         id_map_free(&new_map);
         hl_bm25_free(&new_bm25);
@@ -780,9 +879,12 @@ hl_status_t hl_compact(hl_db_t *db) {
     db->bm25 = new_bm25;
 
     hl_ivf_free(&db->ivf);
-    if (had_ivf && db->dim > 0) {
-        st = hl_ivf_build(db, old_nlist, old_nprobe, 12);
+    if (had_ivf && saved_centroids && db->dim > 0) {
+        st = hl_ivf_restore(db, old_nlist, old_nprobe, saved_centroids);
+        free(saved_centroids);
         if (st != HL_OK) return st;
+    } else {
+        free(saved_centroids);
     }
     return HL_OK;
 }
